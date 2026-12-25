@@ -28,10 +28,24 @@ export NB_ENABLE_JSON_SOCKET=true
 export NB_JSON_SOCKET="unix://${PKGVAR}/run/netbird-http.sock"
 export HOME="${PKGVAR}"
 
+# An administrator's boot task can open /dev/net/tun to the package user and
+# grant file capabilities to the daemon binary. Require both: a package update
+# replaces the binary without them, and DSM resets the device on every boot.
+package_user_can_use_tun() {
+    [ -c /dev/net/tun ] && [ -r /dev/net/tun ] && [ -w /dev/net/tun ] || return 1
+    caps=$(PATH="$PATH:/usr/sbin:/sbin" getcap "$(readlink -f "${PKGDEST}/bin/netbird.bin")" 2>/dev/null)
+    case "$caps" in *cap_net_admin*) ;; *) return 1 ;; esac
+    case "$caps" in *cap_net_raw*) ;; *) return 1 ;; esac
+    # The daemon does not raise capabilities itself, so they must be effective.
+    # libcap prints either "+ep" or "=ep", depending on its version.
+    case "$caps" in *[+=]e*) return 0 ;; esac
+    return 1
+}
+
 configure_networking() {
     # Package Center runs us as the unprivileged package user. A writable
-    # /dev/net/tun alone does not grant CAP_NET_ADMIN, so always use netstack
-    # unless explicitly started as root via the optional Task Scheduler path.
+    # /dev/net/tun alone does not grant CAP_NET_ADMIN, so use netstack unless
+    # the daemon has the capabilities it needs or is explicitly started as root.
     export NB_USE_NETSTACK_MODE=true
     NETWORK_MODE="netstack with local forwarding"
 
@@ -51,6 +65,9 @@ configure_networking() {
             export NB_USE_NETSTACK_MODE=false
             NETWORK_MODE="kernel TUN"
         fi
+    elif package_user_can_use_tun; then
+        export NB_USE_NETSTACK_MODE=false
+        NETWORK_MODE="kernel TUN as package user"
     fi
 
     if [ "${NB_USE_NETSTACK_MODE}" = true ]; then
