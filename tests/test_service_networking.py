@@ -20,11 +20,13 @@ lsmod() { printf 'lsmod\n' >> "$CALLS"; printf 'tun 0 0\n'; }
 modprobe() { printf 'modprobe\n' >> "$CALLS"; return 1; }
 insmod() { printf 'insmod\n' >> "$CALLS"; return 1; }
 mknod() { printf 'mknod\n' >> "$CALLS"; return 1; }
+getcap() { printf 'getcap\n' >> "$CALLS"; [ -z "$TEST_CAPS" ] || printf '%s%s\n' "$1" "$TEST_CAPS"; }
 # Simulate device permissions without depending on the test host's /dev tree.
 test_bracket() {
     case "$*" in
         '-c /dev/net/tun ]') test "$TEST_TUN" != missing ;;
         '! -c /dev/net/tun ]') test "$TEST_TUN" = missing ;;
+        '-r /dev/net/tun ]') test "$TEST_TUN" != missing ;;
         '-w /dev/net/tun ]') test "$TEST_TUN" = writable ;;
         '-d /dev/net ]') return 0 ;;
         *) command [ "$@" ;;
@@ -45,7 +47,7 @@ start_daemon
 
 
 class ServiceNetworkingTests(unittest.TestCase):
-    def run_service(self, uid, tun, inherited=None, action="test-start"):
+    def run_service(self, uid, tun, inherited=None, action="test-start", caps=""):
         with tempfile.TemporaryDirectory(prefix="netbird-synology-test-") as tmp:
             base = Path(tmp)
             pkgvar = base / "var"
@@ -67,6 +69,7 @@ class ServiceNetworkingTests(unittest.TestCase):
                 SERVICE_SCRIPT=str(SERVICE),
                 TEST_UID=str(uid),
                 TEST_TUN=tun,
+                TEST_CAPS=caps,
                 TEST_ACTION=action,
                 CALLS=str(base / "calls"),
             )
@@ -119,7 +122,27 @@ class ServiceNetworkingTests(unittest.TestCase):
             "NB_JSON_SOCKET": "tcp://0.0.0.0:8080",
         })
         self.assert_netstack(result)
-        self.assertEqual(result[1], ["id"])
+        self.assertEqual(result[1], ["id", "getcap"])
+
+    def test_package_user_with_tun_and_capabilities_uses_kernel_tun(self):
+        # Older and newer libcap releases format getcap output differently.
+        for caps in (" = cap_net_admin,cap_net_raw+eip", " cap_net_admin,cap_net_raw=ep"):
+            with self.subTest(caps=caps):
+                env, calls, log = self.run_service(1000, "writable", {"NB_USE_NETSTACK_MODE": "true"}, caps=caps)
+                self.assertEqual(env["NB_USE_NETSTACK_MODE"], "false")
+                self.assertNotIn("NB_ENABLE_NETSTACK_LOCAL_FORWARDING", env)
+                self.assertEqual(calls, ["id", "getcap"], "the package user must not prepare devices")
+                self.assertIn("kernel TUN as package user", log)
+                self.assertNotIn("Starting as root", log)
+
+    def test_package_user_needs_every_capability_and_the_device(self):
+        both = " cap_net_admin,cap_net_raw=ep"
+        for tun, caps in (("writable", " cap_net_raw=ep"), ("writable", " cap_net_admin=ep"),
+                          ("writable", " cap_net_admin,cap_net_raw=p"),
+                          ("writable", " = cap_net_admin,cap_net_raw+p"),
+                          ("readonly", both), ("missing", both)):
+            with self.subTest(tun=tun, caps=caps):
+                self.assert_netstack(self.run_service(1000, tun, caps=caps))
 
     def test_explicit_root_start_keeps_kernel_tun_mode(self):
         env, calls, log = self.run_service(0, "writable", {"NB_USE_NETSTACK_MODE": "true"})

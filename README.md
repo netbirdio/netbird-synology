@@ -135,7 +135,7 @@ If you started NetBird as root through Task Scheduler, disable that task and res
 
 ### Advanced: kernel TUN
 
-Use [kernel TUN mode](docs/advanced-setup.md#kernel-tun-mode) when NAS applications need system-wide outbound access to peers. It requires a root Task Scheduler task and separate service management.
+Use [kernel TUN mode](docs/advanced-setup.md#kernel-tun-mode) when NAS applications need system-wide outbound access to peers. It needs a boot-up task that runs as root to grant access; NetBird itself keeps running as the package user.
 
 ### Start fresh (clean reset)
 
