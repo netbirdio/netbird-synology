@@ -35,9 +35,15 @@ HTML
 fi
 
 # Resolve groups for the authenticated identity, never the CGI process user.
-DSM_GROUPS=$(/usr/bin/id -nG -- "${DSM_USER}" 2>/dev/null) || DSM_GROUPS=""
-case " ${DSM_GROUPS} " in
-    *" administrators "*) ;;
+# Compare numeric IDs: directory group names can contain spaces, so splitting
+# names could mistake part of one for the local administrators group.
+ADMIN_GID=""
+while IFS=: read -r group _ gid _; do
+    [ "${group}" = administrators ] && { ADMIN_GID=${gid}; break; }
+done </etc/group
+DSM_GROUPS=$(/usr/bin/id -G -- "${DSM_USER}" 2>/dev/null) || DSM_GROUPS=""
+case "${ADMIN_GID:+ ${DSM_GROUPS} }" in
+    *" ${ADMIN_GID:-none} "*) ;;
     *)
         printf 'Status: 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\r\nDSM administrator access is required.\n'
         exit 0

@@ -94,6 +94,8 @@ class ServiceNetworkingTests(unittest.TestCase):
             self.assertEqual(args[args.index("--json-socket") + 1], f"unix://{pkgvar}/run/netbird-http.sock")
             self.assertEqual((pkgvar / "run").stat().st_mode & 0o777, 0o700)
             self.assertEqual(daemon_env["NB_WG_KERNEL_DISABLED"], "true")
+            # DSM's logrotate rule is the only rotation of this file.
+            self.assertEqual(daemon_env["NB_LOG_DISABLE_ROTATION"], "true")
             return daemon_env, calls, (pkgvar / "netbird.log").read_text()
 
     def assert_netstack(self, result):

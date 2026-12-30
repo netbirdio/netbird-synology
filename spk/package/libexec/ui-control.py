@@ -2,6 +2,7 @@
 
 import fcntl
 import contextlib
+import grp
 import importlib.util
 import ipaddress
 import http.client
@@ -48,12 +49,14 @@ def authenticate(env):
     except (OSError, ValueError, subprocess.SubprocessError):
         raise ControlError(401, "Sign in to DSM again with an administrator account.")
     try:
+        # Compare numeric IDs: directory group names can contain spaces.
+        admin = str(grp.getgrnam("administrators").gr_gid)
         result = subprocess.run(
-            [IDENTITY, "-nG", "--", username], stdout=subprocess.PIPE,
+            [IDENTITY, "-G", "--", username], stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, timeout=5, check=True,
         )
-        allowed = "administrators" in result.stdout.decode("utf-8").split()
-    except (OSError, ValueError, subprocess.SubprocessError):
+        allowed = admin in result.stdout.decode("utf-8").split()
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError):
         allowed = False
     if not allowed:
         raise ControlError(403, "DSM administrator access is required.")

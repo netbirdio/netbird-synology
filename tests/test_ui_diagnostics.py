@@ -199,6 +199,21 @@ class DiagnosticsTests(unittest.TestCase):
         diag.action({'action': 'debug-stop'}, self.api)
         self.assertEqual(self.level, 'ERROR')
 
+    def test_lost_timer_does_not_leave_debug_logging_stuck(self):
+        self.level = 'WARN'
+        lost = self.start_debug()
+        self.assertTrue(diag.details(self.api)['debug']['active'])
+        later = lost['expires'] + 60
+        with patch.object(diag.time, 'time', return_value=later):
+            self.assertFalse(diag.details(self.api)['debug']['active'])
+            current = self.start_debug()
+        self.assertNotEqual(current['id'], lost['id'])
+        self.assertEqual(current['previous'], 'WARN')
+        self.level = 'INFO'  # A replacement daemon starts at its own level.
+        with patch.object(diag, 'daemon_identity', return_value=[99, 99]):
+            self.assertFalse(diag.details(self.api)['debug']['active'])
+            self.assertEqual(self.start_debug()['previous'], 'INFO')
+
     def test_failure_to_spawn_debug_timer_restores_level(self):
         with patch.object(diag, 'spawn', side_effect=OSError('spawn failed')), self.assertRaises(OSError):
             diag.action({'action': 'debug-start'}, self.api)
@@ -239,6 +254,15 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertNotIn('supportCode', result)
         self.assertNotIn('PRIVATE_TOKEN', json.dumps(result))
         self.assertIn('could not be confirmed', result['message'])
+
+    def test_uploaded_bundle_keeps_support_code_without_a_local_copy(self):
+        with patch.object(diag, 'keep_bundle', side_effect=OSError('disk full')):
+            uploaded = self.run_bundle(upload=True, uploadedKey='a/b')
+            local = self.run_bundle()
+        self.assertEqual((uploaded['state'], uploaded['supportCode']), ('complete', 'a/b'))
+        self.assertNotIn('download', uploaded)
+        self.assertIn('no copy', uploaded['message'])
+        self.assertEqual(local['state'], 'error')
 
     def test_invalid_support_code_is_not_rendered(self):
         result = self.run_bundle(upload=True, uploadedKey='<script>alert(1)</script>')

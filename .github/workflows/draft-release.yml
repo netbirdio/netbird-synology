@@ -33,7 +33,7 @@ jobs:
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add' > "$RUNNER_TEMP/releases.json"
           python3 -B scripts/version.py next --releases-file "$RUNNER_TEMP/releases.json" >> "$GITHUB_OUTPUT"
 
-      - uses: release-drafter/release-drafter@v7.10.0
+      - uses: release-drafter/release-drafter@978bb0b30c5ee8cdd332ced253758157150d43f0 # v7.10.0
         with:
           config-name: release-drafter.yml
           name: NetBird DSM ${{ steps.version.outputs.upstream }}

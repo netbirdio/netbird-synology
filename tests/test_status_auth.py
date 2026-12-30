@@ -27,6 +27,8 @@ class StatusAuthTests(unittest.TestCase):
         self.bin.mkdir()
         self.var = self.base / "var"
         self.var.mkdir()
+        self.groups = self.base / "group"
+        self.groups.write_text("root:x:0:\nadministrators:x:101:dsm-admin\nusers:x:100:\n")
         self.calls = self.base / "calls"
         self.cli_args = self.base / "cli-args"
         self.status_file = self.base / "status.json"
@@ -53,7 +55,7 @@ class StatusAuthTests(unittest.TestCase):
             "TEST_STATUS_EXIT": "0",
             "TEST_AUTH_USER": "dsm-admin",
             "TEST_AUTH_EXIT": "0",
-            "TEST_GROUPS": "users administrators",
+            "TEST_GROUPS": "100 101",
             "TEST_GROUP_EXIT": "0",
             "REQUEST_METHOD": "GET",
             "SCRIPT_NAME": "/webman/3rdparty/netbird/index.cgi",
@@ -73,7 +75,7 @@ exit "$TEST_AUTH_EXIT"
 ''')
         identity = self.script("id", r'''
 printf 'groups\n' >> "$TEST_CALLS"
-[ "$#" = 3 ] && [ "$1" = '-nG' ] && [ "$2" = '--' ] && [ "$3" = "$TEST_AUTH_USER" ] || exit 1
+[ "$#" = 3 ] && [ "$1" = '-G' ] && [ "$2" = '--' ] && [ "$3" = "$TEST_AUTH_USER" ] || exit 1
 printf '%s\n' "$TEST_GROUPS"
 exit "$TEST_GROUP_EXIT"
 ''')
@@ -99,6 +101,7 @@ exit "$TEST_STATUS_EXIT"
         for original, replacement in (
             ("/usr/syno/synoman/webman/modules/authenticate.cgi", str(self.auth)),
             ("/usr/bin/id", str(identity)),
+            ("/etc/group", str(self.groups)),
             ("/var/packages/netbird/var", str(self.var)),
             ("/var/packages/netbird/target", str(self.base)),
         ):
@@ -165,7 +168,7 @@ exit "$TEST_STATUS_EXIT"
         self.assert_denied(self.request(), "401 Unauthorized")
 
     def test_non_administrators_are_denied(self):
-        for groups in ("users", "users administrators-other", "users notadministrators", ""):
+        for groups in ("100", "100 1010", "1101", ""):
             with self.subTest(groups=groups):
                 self.assert_denied(self.request(TEST_GROUPS=groups), "403 Forbidden")
 
@@ -173,7 +176,7 @@ exit "$TEST_STATUS_EXIT"
         self.assert_denied(self.request(TEST_GROUP_EXIT="1"), "403 Forbidden")
 
     def test_authenticated_administrator_can_read_status_and_logs(self):
-        for groups in ("administrators", "administrators users", "users administrators other"):
+        for groups in ("101", "101 100", "100 101 1010"):
             with self.subTest(groups=groups):
                 headers, body, calls = self.request(TEST_GROUPS=groups)
                 self.assertNotIn("Status:", headers)

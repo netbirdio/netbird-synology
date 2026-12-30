@@ -21,6 +21,13 @@ export NB_DAEMON_ADDR="${NB_DAEMON_ADDR:-unix://${PKGVAR}/netbird.sock}"
 # which may not exist; the profile manager then prints a benign EEXIST warning
 # while walking the path. Pinning HOME here keeps profile state with the
 # package and silences the warning.
-export HOME="${PKGVAR}"
+#
+# Root is the exception: the CLI would create root-owned profile files there,
+# and the package user could not start the daemon again.
+if [ "$(id -u)" -eq 0 ]; then
+    export HOME=/root
+else
+    export HOME="${PKGVAR}"
+fi
 
 exec "${PKGDEST}/bin/netbird.bin" "$@"
