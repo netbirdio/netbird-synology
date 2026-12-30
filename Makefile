@@ -101,6 +101,7 @@ package: check-package-version check-binary
 
 	# Assemble SPK
 	@echo "Assembling SPK..."
+	@rm -rf $(BUILD_DIR)/spk_staging
 	@mkdir -p $(BUILD_DIR)/spk_staging
 	cp $(BUILD_DIR)/INFO $(BUILD_DIR)/spk_staging/INFO
 	cp $(BUILD_DIR)/package.tgz $(BUILD_DIR)/spk_staging/package.tgz

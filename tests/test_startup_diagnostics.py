@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -46,12 +47,14 @@ case "$SCENARIO" in
         rm "$SYNOPKG_PKGVAR/netbird.log"
         : > "$SYNOPKG_PKGVAR/netbird.log"
         ;;
-    copytruncate|compressed)
+    copytruncate|compressed|xz)
         printf '%s: %s\n' "$ATTEMPT" "$ERROR_TEXT" >&2
         cp "$SYNOPKG_PKGVAR/netbird.log" "$SYNOPKG_PKGVAR/netbird.log.1"
         : > "$SYNOPKG_PKGVAR/netbird.log"
         if [ "$SCENARIO" = compressed ]; then
             gzip -f "$SYNOPKG_PKGVAR/netbird.log.1"
+        elif [ "$SCENARIO" = xz ]; then
+            xz -f "$SYNOPKG_PKGVAR/netbird.log.1"
         fi
         exit 1
         ;;
@@ -141,7 +144,9 @@ class StartupDiagnosticsTests(unittest.TestCase):
         self.assertFalse(any("startup." in os.readlink(fd) for fd in descriptors.iterdir()))
 
     def test_copytruncate_after_failure_recovers_only_current_attempt(self):
-        for scenario in ("copytruncate", "compressed"):
+        for scenario in ("copytruncate", "compressed", "xz"):
+            if scenario == "xz" and not shutil.which("xz"):
+                continue
             with self.subTest(scenario=scenario):
                 self.log.write_text("OLD ERROR: permission denied\n")
                 self.journal.write_text("")

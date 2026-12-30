@@ -27,6 +27,9 @@ export NB_DAEMON_ADDR="${DAEMON_ADDR}"
 export NB_ENABLE_JSON_SOCKET=true
 export NB_JSON_SOCKET="unix://${PKGVAR}/run/netbird-http.sock"
 export HOME="${PKGVAR}"
+# DSM rotates the log using conf/logrotate.conf. NetBird does not look where DSM
+# installs that rule, so turn off its own rotation of the same file.
+export NB_LOG_DISABLE_ROTATION=true
 
 configure_networking() {
     # Package Center runs us as the unprivileged package user. A writable
@@ -80,7 +83,7 @@ startup_log_tail() {
 
 capture_startup_log() {
     # Pin the original inode across rename/unlink. If its marker disappeared,
-    # copytruncate may have moved the failure to a rotated (possibly gzipped)
+    # copytruncate may have moved the failure to a rotated (possibly compressed)
     # copy. Recover that marked tail before any post-truncation output.
     if ! startup_log_tail <&3 >"$START_LOG"; then
         for rotated in "$LOG_FILE".* "${LOG_FILE%.log}"-*.log*; do
@@ -89,6 +92,7 @@ capture_startup_log() {
             if {
                 case "$rotated" in
                     *.gz) gzip -cd "$rotated" 2>/dev/null ;;
+                    *.xz) xz -cd "$rotated" 2>/dev/null ;;
                     *) cat "$rotated" ;;
                 esac
             } | startup_log_tail true >"$START_LOG.rotated"; then

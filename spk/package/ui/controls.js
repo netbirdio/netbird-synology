@@ -306,7 +306,8 @@
       debug = data.debug || {};
       bundle = data.bundle || {};
       detailsAvailable = true;
-      byId('debug-state').textContent = debug.active ?
+      byId('debug-state').textContent = debug.overdue ?
+        'Debug logging was not turned off automatically. Stop it to restore the previous level.' : debug.active ?
         `Debug logging is active. Restores the previous level at ${new Date(debug.expires * 1000).toLocaleTimeString()}.` :
         `Current level: ${data.logLevel}. Temporary debug logging restores the previous level after ten minutes or when stopped.`;
       renderBundle();

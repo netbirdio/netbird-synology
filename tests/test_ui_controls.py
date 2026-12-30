@@ -6,6 +6,7 @@ The HTTP server models the pinned daemon API; no VPN or NAS state is changed.
 
 import contextlib
 import fcntl
+import grp
 from http.server import BaseHTTPRequestHandler
 import importlib.util
 import json
@@ -108,14 +109,15 @@ class UIControlTests(unittest.TestCase):
 printf 'dsm-admin\n'
 ''')
         self.identity = self.script('id', '''
-[ "$1" = '-nG' ] && [ "$2" = '--' ] && [ "$3" = 'dsm-admin' ] || exit 1
-printf '%s\n' "${TEST_GROUPS-users administrators}"
+[ "$1" = '-G' ] && [ "$2" = '--' ] && [ "$3" = 'dsm-admin' ] || exit 1
+printf '%s\n' "${TEST_GROUPS-100 101}"
 exit "${TEST_GROUP_EXIT-0}"
 ''')
         source = CONTROL.read_text()
         for old, new in (
             (control.AUTHENTICATE, str(self.auth)),
             (control.IDENTITY, str(self.identity)),
+            ('grp.getgrnam("administrators").gr_gid', '101'),
             (str(control.PKGVAR), str(self.var)),
             ('pwd.getpwnam("netbird")', 'pwd.getpwnam({!r})'.format(pwd.getpwuid(os.getuid()).pw_name)),
         ):
@@ -171,7 +173,7 @@ exit "${TEST_GROUP_EXIT-0}"
 
     def test_diagnostics_read_requires_dsm_admin_but_allows_http(self):
         self.assertEqual(self.request(details=True, REQUEST_METHOD='GET', HTTP_COOKIE='')[0], 401)
-        self.assertEqual(self.request(details=True, REQUEST_METHOD='GET', TEST_GROUPS='users')[0], 403)
+        self.assertEqual(self.request(details=True, REQUEST_METHOD='GET', TEST_GROUPS='100')[0], 403)
         self.assertEqual(self.server.calls, [])
         status, data = self.request(details=True, REQUEST_METHOD='GET', HTTPS='off')
         self.assertEqual(status, 200)
@@ -206,7 +208,7 @@ exit "${TEST_GROUP_EXIT-0}"
         self.denied(401)
 
     def test_nonadmins_and_failed_group_lookup_are_denied(self):
-        for groups in ('users', 'users administrators-other', '', 'notadministrators'):
+        for groups in ('100', '100 1010', '', '1101'):
             with self.subTest(groups=groups):
                 self.denied(403, TEST_GROUPS=groups)
         self.denied(403, TEST_GROUP_EXIT='1')
@@ -390,20 +392,31 @@ class UIControlValidationTests(unittest.TestCase):
 
     def test_authentication_failures_and_nonadmins(self):
         valid = subprocess.CompletedProcess([], 0, stdout=b'dsm-admin\n')
-        groups = subprocess.CompletedProcess([], 0, stdout=b'users administrators\n')
+        groups = subprocess.CompletedProcess([], 0, stdout=b'100 101\n')
+        lookup = patch.object(control.grp, 'getgrnam', return_value=grp.struct_group(('administrators', 'x', 101, [])))
+        lookup.start()
+        self.addCleanup(lookup.stop)
         with patch.object(control.subprocess, 'run', side_effect=[valid, groups]) as runner:
             control.authenticate(self.env)
-            self.assertEqual(runner.call_args_list[1].args[0], [control.IDENTITY, '-nG', '--', 'dsm-admin'])
+            self.assertEqual(runner.call_args_list[1].args[0], [control.IDENTITY, '-G', '--', 'dsm-admin'])
         for failure in (FileNotFoundError(), subprocess.CalledProcessError(1, 'auth'),
                         subprocess.TimeoutExpired('auth', 5)):
             with patch.object(control.subprocess, 'run', side_effect=failure), self.assertRaises(control.ControlError) as error:
                 control.authenticate(self.env)
             self.assertEqual(error.exception.status, 401)
-        for output in (b'', b'users\n', b'users notadministrators\n'):
+        for output in (b'', b'100\n', b'100 1010\n'):
             with patch.object(control.subprocess, 'run', side_effect=[valid, subprocess.CompletedProcess([], 0, stdout=output)]), \
                  self.assertRaises(control.ControlError) as error:
                 control.authenticate(self.env)
             self.assertEqual(error.exception.status, 403)
+
+    def test_missing_administrators_group_fails_closed(self):
+        valid = subprocess.CompletedProcess([], 0, stdout=b'dsm-admin\n')
+        with patch.object(control.subprocess, 'run', return_value=valid), \
+             patch.object(control.grp, 'getgrnam', side_effect=KeyError('administrators')), \
+             self.assertRaises(control.ControlError) as error:
+            control.authenticate(self.env)
+        self.assertEqual(error.exception.status, 403)
 
     def test_privileges_are_dropped_and_wrong_account_fails_closed(self):
         account = pwd.struct_passwd(('netbird', 'x', 1234, 5678, '', '/', '/bin/sh'))

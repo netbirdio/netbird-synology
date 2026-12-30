@@ -92,12 +92,30 @@ def finish_debug(api, current):
     save_state(api, "debug", current)
 
 
+def debug_active(api, current):
+    # A reboot or package stop can end the timer before it restores the level.
+    # Allow a running timer a moment to finish before treating it as gone.
+    return debug_pending(api, current) and time.time() < current.get("expires", 0) + 30
+
+
+def debug_pending(api, current):
+    # The daemon we changed is still running and its level was not restored.
+    if current.get("state") != "active":
+        return False
+    try:
+        return daemon_identity(api) == current.get("daemon")
+    except OSError:
+        return True  # The daemon may be restarting; its timer will decide.
+
+
 def action(data, api):
     action_name = data["action"]
     if action_name == "debug-start":
         current = read_state(api, "debug")
-        if current.get("state") == "active":
+        if debug_active(api, current):
             raise api.Error(409, "Temporary debug logging is already active.")
+        if current.get("state") == "active":
+            finish_debug(api, current)
         current = {"id": uuid.uuid4().hex, "state": "active", "previous": log_level(api),
                    "daemon": daemon_identity(api), "expires": time.time() + DEBUG_SECONDS}
         save_state(api, "debug", current)
@@ -211,12 +229,20 @@ def worker(kind, job, api):
             if current["upload"]:
                 request["uploadURL"] = SUPPORT_URL
             result = api.rpc("DebugBundle", request, timeout=240)
-            keep_bundle(api, result.get("path"))
-            current.update(state="complete", download=True)
             key = result.get("uploadedKey", "")
             if current["upload"] and not result.get("uploadFailureReason") and isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}/[A-Za-z0-9_-]{1,128}", key):
                 current["supportCode"] = key
-                current["message"] = "Bundle uploaded. Send this support code with your report."
+            # Failing to keep a copy must not hide that the upload succeeded.
+            try:
+                keep_bundle(api, result.get("path"))
+                current["download"] = True
+            except Exception:
+                if "supportCode" not in current:
+                    raise
+            current["state"] = "complete"
+            if "supportCode" in current:
+                current["message"] = ("Bundle uploaded. Send this support code with your report." if current.get("download") else
+                                      "Bundle uploaded, but no copy could be kept for download. Send this support code with your report.")
             elif current["upload"]:
                 current["message"] = "The upload could not be confirmed. Download the bundle and attach it to your support request."
             else:
@@ -286,6 +312,9 @@ def details(api):
         level = log_level(api)
     except api.Error:
         level = "Unknown"
+    # If the timer is gone, keep Stop available until the level is restored.
+    active = debug_active(api, debug)
+    overdue = not active and level in ("DEBUG", "Unknown") and debug_pending(api, debug)
     return {"ok": True, "state": text(result.get("status")), "health": health,
             "peers": [{"name": text(item.get("fqdn")), "ip": text(item.get("IP"), 64),
                        "state": text(item.get("connStatus"), 32),
@@ -295,5 +324,5 @@ def details(api):
                        "received": counters(item.get("bytesRx")), "sent": counters(item.get("bytesTx"))}
                       for item in peers[:500]], "peerTotal": len(peers),
             "logs": recent_logs(api), "logLevel": level,
-            "debug": {"active": debug.get("state") == "active", "expires": debug.get("expires", 0)},
+            "debug": {"active": active or overdue, "overdue": overdue, "expires": debug.get("expires", 0)},
             "bundle": public_bundle}
