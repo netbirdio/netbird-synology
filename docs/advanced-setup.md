@@ -35,9 +35,48 @@ If package configuration is empty, inaccessible, or missing alongside existing p
 
 ## Kernel TUN mode
 
-Use this mode when NAS applications need transparent outbound access to NetBird peers. Starting the service script as root attempts to prepare `/dev/net/tun` and use a host interface. If TUN is unavailable, it falls back to netstack with local forwarding. Check the startup log to confirm the selected mode.
+Use this mode when NAS applications need transparent outbound access to NetBird peers. It gives the NAS a real `wt0` network interface. Pings to networks that the NAS routes for other peers also work.
 
-This is an administrator-managed workaround, not a Synology-supported package configuration. Lifecycle operations run outside Package Center, and root starts can leave package state owned by root. Stop the root daemon before upgrades or uninstalling. Follow [Returning to Package Center](#returning-to-package-center) before switching back to normal package management.
+DSM does not let a package set this up itself, so it needs a scheduled task that runs as root. The task opens `/dev/net/tun` and grants NetBird's binary two network capabilities. NetBird still runs as the package user, and you keep managing it in Package Center.
+
+> [!NOTE]
+> This was tested in containers with NetBird 0.86.0, not yet on Synology hardware. Set it up over a LAN connection.
+
+1. Open **Control Panel → Task Scheduler → Create → Triggered Task → User-defined script**.
+2. Set the task name to `NetBird TUN`, the user to `root`, the event to **Boot-up**, and enable the task.
+3. Under **Task Settings → Run command**, enter:
+
+   ```sh
+   modprobe tun 2>/dev/null || insmod /lib/modules/tun.ko 2>/dev/null
+   mkdir -p /dev/net
+   [ -c /dev/net/tun ] || mknod /dev/net/tun c 10 200
+   chmod 0666 /dev/net/tun
+   setcap cap_net_admin,cap_net_raw+ep /var/packages/netbird/target/bin/netbird.bin
+   synosystemctl restart pkgctl-netbird.service
+   ```
+
+4. Run the task once.
+5. Check the package log for `kernel TUN as package user`, then run `ip addr show wt0` to confirm the interface has a NetBird IP. Test outbound access from a NAS application, subject to NetBird policies and DSM firewall rules.
+
+**Run the task again after every package update.** An update replaces the binary, which removes the capabilities. Until the task runs, NetBird uses the default mode, so incoming connections keep working but NAS applications lose outbound access.
+
+To return to the default mode, disable the task, run `sudo setcap -r /var/packages/netbird/target/bin/netbird.bin`, and restart the package.
+
+### Differences from the default mode
+
+- **Loopback-only services:** a service that listens only on `127.0.0.1` is not reachable through NetBird. It must listen on all interfaces or on the NetBird IP.
+- **Firewall:** traffic arrives on `wt0`, so DSM firewall rules can apply to it as well as NetBird policies.
+- **DNS:** NetBird runs without permission to change DSM's DNS settings. It logs an error if your account configures nameservers, and carries on.
+- **Exit nodes:** using an exit node from the NAS is untested and may interrupt its connection to the management server.
+- **Capabilities:** any local user who runs the NetBird binary runs it with these network capabilities.
+
+`Interface type: Userspace` in `netbird status` does not identify the mode. The package uses userspace WireGuard even with a real TUN device.
+
+### Running the daemon as root
+
+You can instead run the whole daemon as root. This is an administrator-managed workaround, not a Synology-supported package configuration. Lifecycle operations run outside Package Center, web connection controls stop working, and root starts can leave package state owned by root. Stop the root daemon before upgrades or uninstalling. Follow [Returning to Package Center](#returning-to-package-center) before switching back to normal package management.
+
+Starting the service script as root attempts to prepare `/dev/net/tun` and use a host interface. If TUN is unavailable, it falls back to netstack with local forwarding. Use this task instead of the `NetBird TUN` task, not alongside it.
 
 1. Stop NetBird in Package Center. Keep it stopped while the scheduled task manages the daemon.
 2. Open **Control Panel → Task Scheduler → Create → Triggered Task → User-defined script**.
@@ -50,8 +89,6 @@ This is an administrator-managed workaround, not a Synology-supported package co
 
 5. Run the task once, or reboot.
 6. Check the startup log for `kernel TUN`, then run `ip addr show wt0` to confirm the host interface has a NetBird IP. Test outbound access from a NAS application, subject to NetBird policies and DSM firewall rules.
-
-`Interface type: Userspace` alone does not identify this mode. The package uses userspace WireGuard even with a real TUN device. Web connection controls require the daemon to run as the package user; use the CLI in root mode.
 
 ## Returning to Package Center
 
