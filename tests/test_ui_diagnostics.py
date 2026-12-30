@@ -205,7 +205,6 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertTrue(diag.details(self.api)['debug']['active'])
         later = lost['expires'] + 60
         with patch.object(diag.time, 'time', return_value=later):
-            self.assertFalse(diag.details(self.api)['debug']['active'])
             current = self.start_debug()
         self.assertNotEqual(current['id'], lost['id'])
         self.assertEqual(current['previous'], 'WARN')
@@ -213,6 +212,22 @@ class DiagnosticsTests(unittest.TestCase):
         with patch.object(diag, 'daemon_identity', return_value=[99, 99]):
             self.assertFalse(diag.details(self.api)['debug']['active'])
             self.assertEqual(self.start_debug()['previous'], 'INFO')
+
+    def test_lost_timer_keeps_stop_available_until_level_is_restored(self):
+        self.level = 'WARN'
+        lost = self.start_debug()
+        debug = diag.details(self.api)['debug']
+        self.assertEqual((debug['active'], debug['overdue']), (True, False))
+        with patch.object(diag.time, 'time', return_value=lost['expires'] + 60):
+            debug = diag.details(self.api)['debug']
+            self.assertEqual((debug['active'], debug['overdue']), (True, True))
+            self.level = 'ERROR'  # Changed through the CLI: nothing to restore.
+            self.assertFalse(diag.details(self.api)['debug']['active'])
+            self.level = 'DEBUG'
+            diag.action({'action': 'debug-stop'}, self.api)
+            self.assertEqual(self.level, 'WARN')
+            debug = diag.details(self.api)['debug']
+            self.assertEqual((debug['active'], debug['overdue']), (False, False))
 
     def test_failure_to_spawn_debug_timer_restores_level(self):
         with patch.object(diag, 'spawn', side_effect=OSError('spawn failed')), self.assertRaises(OSError):

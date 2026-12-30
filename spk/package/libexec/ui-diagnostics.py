@@ -95,7 +95,12 @@ def finish_debug(api, current):
 def debug_active(api, current):
     # A reboot or package stop can end the timer before it restores the level.
     # Allow a running timer a moment to finish before treating it as gone.
-    if current.get("state") != "active" or time.time() >= current.get("expires", 0) + 30:
+    return debug_pending(api, current) and time.time() < current.get("expires", 0) + 30
+
+
+def debug_pending(api, current):
+    # The daemon we changed is still running and its level was not restored.
+    if current.get("state") != "active":
         return False
     try:
         return daemon_identity(api) == current.get("daemon")
@@ -307,6 +312,9 @@ def details(api):
         level = log_level(api)
     except api.Error:
         level = "Unknown"
+    # If the timer is gone, keep Stop available until the level is restored.
+    active = debug_active(api, debug)
+    overdue = not active and level in ("DEBUG", "Unknown") and debug_pending(api, debug)
     return {"ok": True, "state": text(result.get("status")), "health": health,
             "peers": [{"name": text(item.get("fqdn")), "ip": text(item.get("IP"), 64),
                        "state": text(item.get("connStatus"), 32),
@@ -316,5 +324,5 @@ def details(api):
                        "received": counters(item.get("bytesRx")), "sent": counters(item.get("bytesTx"))}
                       for item in peers[:500]], "peerTotal": len(peers),
             "logs": recent_logs(api), "logLevel": level,
-            "debug": {"active": debug_active(api, debug), "expires": debug.get("expires", 0)},
+            "debug": {"active": active or overdue, "overdue": overdue, "expires": debug.get("expires", 0)},
             "bundle": public_bundle}
