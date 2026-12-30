@@ -1,6 +1,6 @@
 # Advanced setup
 
-The [standard installation](../README.md#installation) runs NetBird as the package user with local forwarding. Use this guide to migrate an existing installation, enable kernel TUN mode, recover package ownership, or reset enrollment.
+The [standard installation](../README.md#installation) runs NetBird as the package user with local forwarding. Use this guide to migrate an existing installation, enable ping through a routing peer or kernel TUN mode, recover package ownership, or reset enrollment.
 
 These instructions apply to the development package in [netbirdio/netbird-synology](https://github.com/netbirdio/netbird-synology). Features and installation procedures may change as development continues.
 
@@ -32,6 +32,24 @@ Use a LAN connection independent of NetBird throughout the migration.
 A leftover configuration file, stale socket, disabled service, or `wt0` interface alone does not prove that a daemon is running. The package recognizes its own daemon and CLI link during upgrades.
 
 If package configuration is empty, inaccessible, or missing alongside existing profile data, startup stops to protect the identity. Restore the configuration or repair ownership. Use a [clean reset](#start-fresh-clean-reset) only when you want new enrollment.
+
+## Ping through a routing peer
+
+When the NAS is a routing peer, SSH, HTTPS, and other TCP or UDP traffic reaches the remote network, but pings time out. Forwarding a ping needs the `CAP_NET_RAW` capability, or a system `ping` command that works for the package user. DSM provides neither by default, and it rejects unsigned packages that request the capability themselves.
+
+To enable ping forwarding, grant the capability to the package's binary. Connect over SSH through the LAN, because this restarts NetBird:
+
+```sh
+sudo setcap cap_net_raw+ep /var/packages/netbird/target/bin/netbird.bin
+sudo synopkg stop netbird
+sudo synopkg start netbird
+```
+
+NetBird still runs as the package user. The capability lets the NetBird binary open raw network sockets, including when another local user runs it.
+
+**Repeat these commands after every package update.** An update replaces the binary, which removes the capability. To remove it yourself, run `sudo setcap -r /var/packages/netbird/target/bin/netbird.bin` and restart the package.
+
+Pinging the NAS's own LAN IP through the route can still time out. Ping its NetBird IP instead.
 
 ## Kernel TUN mode
 

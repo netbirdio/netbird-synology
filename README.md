@@ -95,6 +95,7 @@ Forwarded connections appear local to the service. Restrict NetBird policies to 
 ### Networking limits
 
 - **Outbound traffic:** ordinary NAS applications do not automatically gain access to the NetBird network. Applications with SOCKS5 support can use NetBird's local proxy, normally `127.0.0.1:1080`. See [NetBird's rootless networking documentation](https://docs.netbird.io/get-started/install/docker#rootless-image).
+- **Ping through a routing peer:** when the NAS routes traffic to another network, TCP and UDP work but pings time out, because DSM does not let the package user send ICMP. An administrator can [enable ping forwarding](docs/advanced-setup.md#ping-through-a-routing-peer).
 - **DNS:** this mode does not configure DSM's host DNS. Other peers can still resolve the NAS through NetBird DNS.
 - **Connection type:** both direct P2P and relayed connections are supported. `Interface type: Userspace` does not mean the connection is relayed; check `netbird status --detail`.
 
